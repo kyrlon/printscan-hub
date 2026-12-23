@@ -365,14 +365,51 @@ OWN_GRACE = 45                # after our own scan the scanner may still say Pro
 _ext_cache = {}
 
 
-def _escl_url(device_id):
-    """eSCL address of a scanner the scan app found, from scanners-detected.json."""
+SHARED_DIR = os.environ.get("HUB_SHARED_DIR", "/data/shared")
+NO_SCANNER_PAGE = ("<!DOCTYPE html><meta charset=utf-8><title>No scanners set up</title>"
+                   "<body style='font:16px system-ui,sans-serif;padding:2em'>"
+                   "<p>No scanners are set up yet. An administrator can turn one on under "
+                   "<a href='/admin#scanners' target='_top'>Admin → Scanners</a>.</p>")
+
+
+def _read_shared(name):
     try:
-        data = json.loads(open(os.path.join(os.environ.get("HUB_SHARED_DIR", "/data/shared"),
-                                            "scanners-detected.json")).read())
+        with open(os.path.join(SHARED_DIR, name)) as f:
+            return json.load(f)
     except (OSError, ValueError):
         return None
-    return next((d.get("url") for d in data.get("devices", []) if d.get("id") == device_id and d.get("url")), None)
+
+
+def _detected_devices():
+    return (_read_shared("scanners-detected.json") or {}).get("devices", [])
+
+
+def stable_key(device_id):
+    """'airscan:e1:Name' -> 'airscan:Name' (the position can change between searches)."""
+    return re.sub(r"^([a-z0-9]+):[ew]\d+:", r"\1:", device_id or "", flags=re.I)
+
+
+def shown_keys():
+    """Scanners an admin turned on under Admin -> Scanners (only those are offered
+    to people), or None if the file is from before that rule (see app.py)."""
+    data = _read_shared("scanners-hidden.json") or {}
+    return set(data.get("shown", [])) if data.get("approve") else None
+
+
+def scanner_shown(device_id):
+    shown = shown_keys()
+    return shown is not None and stable_key(device_id) in shown
+
+
+def any_scanner_shown():
+    """True if at least one scanner the scan app found is turned on."""
+    shown = shown_keys() or set()
+    return any(d.get("key") in shown for d in _detected_devices())
+
+
+def _escl_url(device_id):
+    """eSCL address of a scanner the scan app found, from scanners-detected.json."""
+    return next((d.get("url") for d in _detected_devices() if d.get("id") == device_id and d.get("url")), None)
 
 
 def _done_name(device_id):
@@ -405,12 +442,8 @@ def busy_elsewhere(device_id):
 
 def external_busy():
     """[device id] of scanners busy with a scan the hub didn't start."""
-    try:
-        data = json.loads(open(os.path.join(os.environ.get("HUB_SHARED_DIR", "/data/shared"),
-                                            "scanners-detected.json")).read())
-    except (OSError, ValueError):
-        return []
-    ids = [d["id"] for d in data.get("devices", []) if d.get("url") and not d.get("hidden")]
+    shown = shown_keys() or set()
+    ids = [d["id"] for d in _detected_devices() if d.get("url") and d.get("key") in shown]
     return [i for i in ids if busy_elsewhere(i)]
 
 
@@ -419,6 +452,9 @@ def _claim_scanner(kind, device_id=None):
     if device_id is None:
         params = (request.get_json(silent=True) or {}).get("params") or {}
         device_id = str(params.get("deviceId") or "")
+    if not scanner_shown(device_id):
+        return device_id, Response("This scanner isn't set up on the hub. An administrator can turn it on "
+                                   "under Admin → Scanners.", 403, mimetype="text/plain")
     other = _busy_by_other(device_id)
     if other:
         mins = int((time.time() - other.get("started", 0)) // 60)
@@ -533,6 +569,10 @@ def scan_app(path):
         abort(404)
     if path.startswith("api-docs"):
         abort(404)
+    # Nothing to offer until an admin turns a scanner on (the scan app would
+    # otherwise list every scanner it finds on the network).
+    if not any_scanner_shown():
+        return Response(NO_SCANNER_PAGE, 403, mimetype="text/html")
     touch()
 
     try:

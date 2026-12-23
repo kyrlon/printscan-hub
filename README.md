@@ -300,7 +300,7 @@ Browser ──► hub portal (/scan/app/) ──► scanservjs ──► scanima
 
 ### When are scanners detected?
 
-Not continuously. The first time the scan page loads after the scanner container starts, scanservjs
+Not continuously. The first time the scan page (or, before any scanner is shown, the Admin page) loads after the scanner container starts, scanservjs
 runs `scanimage -L` and asks each scanner for its options. That takes a few seconds to half a minute,
 and the result is cached. Later page loads use the cache. It searches again when you press **↻** next
 to *Device*, or when the scanner container restarts. **Plugged in or switched on a scanner later? Press ↻.**
@@ -312,9 +312,16 @@ Whether network scanners are found automatically depends on the host:
 | Linux | ✅ found automatically | sane-airscan hears Bonjour/mDNS announcements (through the host's Avahi) and sends WSD probes. USB devices shared by `ipp-usb` show up with "(USB)" |
 | Docker Desktop | ❌ list them yourself | Announcements don't reach Docker's VM: add `AIRSCAN_DEVICES` to `.env` |
 
-Scanners listed in `AIRSCAN_DEVICES`, `SANED_NET_HOSTS` or `PIXMA_HOSTS` are always included.
+Scanners listed in `AIRSCAN_DEVICES`, `SANED_NET_HOSTS` or `PIXMA_HOSTS` are always searched for.
 
-The Home and Print pages list the same scanners as **Admin → Scanners** (minus hidden ones, and one row per
+**Found isn't offered.** A scanner the hub finds is listed under **Admin → Scanners**, but people only see
+it (Scan, Home and Print pages, *Add pages*) after an admin presses **Show** next to it. So a new
+install doesn't put every scanner on the network in front of people, and a scanner that turns up later
+(a neighbour's, a second connection to the same device) stays off until you decide. Until a scanner is
+shown, the Scan page says none is set up. Printers work the same way: none is offered until it's added
+under **Admin → Printers**. (Upgrading from a version without this keeps the scanners that were shown.)
+
+The Home and Print pages list the same scanners as **Admin → Scanners** (only shown ones, and one row per
 physical scanner), with each scanner's live state: *ready*, *busy*, *offline* or *needs attention*, asked from the
 scanner itself every 15 seconds at most. Scanners found only through WSD or a USB backend show *detected*: they
 don't report a status. Until the scan app has reported anything, these pages fall back to `AIRSCAN_DEVICES`.
@@ -508,7 +515,7 @@ anything you had to change.
 |---|---|
 | `data/cups/` | CUPS state: printers, their PPDs, `cupsd.conf`. Back this up. |
 | `data/portal/` | Accounts and which private scan belongs to whom (`portal.db`). Back this up too. Also each device's scan preview and session info (`previews/`), which can be deleted |
-| `data/shared/` | Scanners the scan app detected, and the ones hidden on the Admin page |
+| `data/shared/` | Scanners the scan app detected, and the ones shown on the Admin page (`scanners-hidden.json`) |
 | `drivers/printer/`, `drivers/scanner/` | Drivers to re-install on every rebuild |
 | `scans/` | Scanned files (shared by the scan app, the printer's FTP/SMB inbox, and the hub's View & rotate page) |
 | `hub/` | Print hub image: CUPS + portal (`hub/portal/app.py`) |

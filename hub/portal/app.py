@@ -130,6 +130,8 @@ app.secret_key = _load_secret_key()
 app.config.update(SESSION_COOKIE_SAMESITE="Lax", SESSION_COOKIE_HTTPONLY=True,
                   PERMANENT_SESSION_LIFETIME=30 * 86400)
 
+# Before store.init() creates it: no database yet means a brand-new install.
+NEW_INSTALL = not os.path.exists(store.DB_PATH)
 store.init()
 app.register_blueprint(scanproxy.bp)
 app.register_blueprint(scanview.bp)
@@ -392,18 +394,51 @@ def printer_status(c, name, uri):
 SHARED_DIR = Path(os.environ.get("HUB_SHARED_DIR", "/data/shared"))
 
 
-def hidden_scanners():
-    try:
-        return set(json.loads((SHARED_DIR / "scanners-hidden.json").read_text()).get("hidden", []))
-    except (OSError, ValueError):
-        return set()
+# Which scanners people see (Scan, Home and Print pages). The scan app finds every
+# scanner on the network, but only the ones an admin turned on under Admin ->
+# Scanners are shown: {"approve": true, "shown": [keys]}. Files from before this
+# rule ({"hidden": [keys]}, or none at all) are converted once at startup by
+# migrate_scanner_visibility(). The scanner container reads the same file.
+VISIBILITY_FILE = SHARED_DIR / "scanners-hidden.json"
 
 
-def save_hidden_scanners(keys):
+shown_scanners = scanproxy.shown_keys   # keys the admin turned on, None before the migration
+
+
+def save_shown_scanners(keys):
     SHARED_DIR.mkdir(parents=True, exist_ok=True)
-    tmp = SHARED_DIR / "scanners-hidden.json.tmp"
-    tmp.write_text(json.dumps({"hidden": sorted(keys)}, indent=1))
-    tmp.replace(SHARED_DIR / "scanners-hidden.json")
+    tmp = SHARED_DIR / f"scanners-hidden.json.{os.getpid()}.tmp"
+    tmp.write_text(json.dumps({"approve": True, "shown": sorted(keys)}, indent=1))
+    tmp.replace(VISIBILITY_FILE)
+
+
+def migrate_scanner_visibility(new_install):
+    """Once per install: switch to "only scanners the admin turned on". A hub that
+    was already running keeps showing what it showed; a new install starts with none."""
+    if shown_scanners() is not None:
+        return
+    if new_install:
+        save_shown_scanners(set())
+        return
+    try:
+        old_hidden = set(json.loads(VISIBILITY_FILE.read_text()).get("hidden", []))
+    except (OSError, ValueError):
+        old_hidden = set()
+    try:
+        detected = json.loads((SHARED_DIR / "scanners-detected.json").read_text()).get("devices", [])
+    except (OSError, ValueError):
+        detected = []
+    save_shown_scanners({d["key"] for d in detected if d.get("key") and d["key"] not in old_hidden})
+
+
+migrate_scanner_visibility(NEW_INSTALL)
+
+
+def _ask_scan_app_for_devices():
+    try:
+        requests.get(scanproxy.SCANNER_URL + "/api/v1/context", timeout=240)
+    except requests.RequestException:
+        pass
 
 
 _ident_cache = {}
@@ -484,7 +519,7 @@ def detected_scanners():
         data = json.loads((SHARED_DIR / "scanners-detected.json").read_text())
     except (OSError, ValueError):
         return None, None
-    hidden = hidden_scanners()
+    shown = shown_scanners() or set()
     out = []
     for d in data.get("devices", []):
         url = d.get("url") or ""
@@ -504,7 +539,7 @@ def detected_scanners():
         ident = scanner_identity(url)
         tag = re.search(r"\[([0-9A-Fa-f]{6})\]", d.get("name", ""))
         local = bool(host) and host.strip("[]") in ("localhost", "127.0.0.1", "::1")
-        out.append({**d, "hidden": d.get("key") in hidden, "connection": conn_label,
+        out.append({**d, "hidden": d.get("key") not in shown, "connection": conn_label,
                     "web": f"http://{host}/" if host and not local else None,
                     "res_range": f"{min(res)}–{max(res)} dpi" if res else "",
                     "serial": ident.get("serial"), "uuid": ident.get("uuid"),
@@ -1020,7 +1055,8 @@ def print_page():
 @app.get("/scan")
 def scan():
     scanproxy.touch()
-    return render_template("scan.html", files=scanproxy.status())
+    return render_template("scan.html", files=scanproxy.status(),
+                           no_scanner=not scanproxy.any_scanner_shown())
 
 
 def scanner_names():
@@ -1259,6 +1295,10 @@ def admin():
     # Mark devices that already have a queue; the scan list hides them unless ?all=1.
     devices_added = []
     scanners, scanners_updated = detected_scanners()
+    if scanners is None:
+        # The scan app reports what it found when its device list is first asked for
+        # (the Scan page used to do that; it doesn't load the app until a scanner is on).
+        threading.Thread(target=_ask_scan_app_for_devices, daemon=True).start()
     add_scanner_states(scanners)
     if devices:
         serials = serial_lookup(scanners)
@@ -1575,17 +1615,15 @@ def admin_scanner_visibility(action):
     known = {d["key"] for d in devices or []}
     if action not in ("hide", "show") or key not in known:
         abort(404)
-    hidden = hidden_scanners()
+    shown = shown_scanners() or set()
     if action == "hide":
-        if len(known - hidden - {key}) == 0:
-            flash("At least one scanner has to stay visible on the Scan page.", "error")
-            return redirect(url_for("admin") + "#scanners")
-        hidden.add(key)
+        shown.discard(key)
     else:
-        hidden.discard(key)
-    save_hidden_scanners(hidden)
+        shown.add(key)
+    save_shown_scanners(shown)
     name = next(d["name"] for d in devices if d["key"] == key)
-    flash(f"{name} is now {'hidden from' if action == 'hide' else 'shown on'} the Scan page.", "ok")
+    flash(f"{name} is now {'hidden from' if action == 'hide' else 'shown on'} the Scan page."
+          + (" No scanner is shown now, so the Scan page says none is set up." if not shown & known else ""), "ok")
     return redirect(url_for("admin") + "#scanners")
 
 

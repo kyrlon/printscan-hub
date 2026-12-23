@@ -438,11 +438,17 @@
 <section class="tab-panel" data-tab="scanners" role="tabpanel">
 <div class="card" id="scanners">
   <h2>Scanners</h2>
-  <p class="muted small">What the scan app (SANE) found. This search is separate from printers: an all-in-one appears
-    here and under Printers. A scanner connected two ways (e.g. USB <em>and</em> Wi-Fi) shows twice; hide the one you
-    don't want on the Scan page. Rows that are the same device are flagged; USB is usually the steadier one to keep.</p>
+  <p class="muted small">What the scan app (SANE) found on the network and USB. A scanner is offered to people
+    (Scan, Home and Print pages) only after you press <strong>Show</strong>, so new devices on the network don't
+    appear on their own. This search is separate from printers: an all-in-one appears here and under Printers.
+    A scanner connected two ways (e.g. USB <em>and</em> Wi-Fi) shows twice; show only one. Rows that are the same
+    device are flagged; USB is usually the steadier one to keep.</p>
+  {% set waiting = (scanners or [])|selectattr('hidden')|list %}
+  {% if waiting and waiting|length == (scanners or [])|length %}
+    <div class="flash warn">Found {{ waiting|length }} scanner{{ 's' if waiting|length != 1 }}. None is offered on the Scan page yet: press <strong>Show</strong> on the one{{ 's' if waiting|length != 1 }} people should use.</div>
+  {% endif %}
   {% if scanners is none %}
-    <p>The scan app hasn't reported any scanners yet. Open the <a href="{{ url_for('scan') }}">Scan</a> page once, or press <strong>Search again</strong>.</p>
+    <p>The scan app is searching for scanners (it can take a minute). Reload this page, or press <strong>Search again</strong>.</p>
   {% elif not scanners %}
     <p>No scanners found. Check the scanner is on, then press <strong>Search again</strong>. On Docker Desktop, list network scanners in <code>AIRSCAN_DEVICES</code>.</p>
   {% else %}
@@ -463,7 +469,7 @@
       <td class="small">{{ s.connection }}{% if s.url %}<br><span class="muted">{{ s.url }}</span>{% endif %}</td>
       <td class="small">{{ s.sources|join(', ') or '—' }}{% if s.res_range %}<br><span class="muted">{{ s.res_range }}</span>{% endif %}
           {% if s.feeder %}<br><span class="alert {{ 'info' if s.feeder == 'empty' else 'warn' }}">feeder {{ s.feeder }}</span>{% endif %}</td>
-      <td>{% if s.hidden %}<span class="pill stopped">hidden</span>{% else %}<span class="pill idle">shown</span>{% endif %}</td>
+      <td>{% if s.hidden %}<span class="pill stopped" title="Not offered to people. Press Show to put it on the Scan page.">not shown</span>{% else %}<span class="pill idle">shown</span>{% endif %}</td>
       <td>
         <form class="inline" method="post" action="{{ url_for('admin_scanner_visibility', action='show' if s.hidden else 'hide') }}">
           <input type="hidden" name="csrf" value="{{ csrf_token() }}">

@@ -41,7 +41,15 @@
 <div class="scan-note small muted">Scans sent from the printer's own Scan button are under <strong>Shared</strong>.</div>
 {% endif %}
 <div id="scan-busy" class="scan-busy" role="status" aria-live="polite" hidden></div>
+{% if no_scanner %}
+<div class="card" style="margin:16px">
+  <h2>No scanners set up yet</h2>
+  <p>An administrator can turn on a scanner under <a href="{{ url_for('admin') }}#scanners">Admin → Scanners</a>.
+    The hub lists the scanners it found on the network there; only the ones turned on are offered here.</p>
+</div>
+{% else %}
 <iframe class="scan-frame" src="{{ scan_url }}" title="Scanner"></iframe>
+{% endif %}
 <script>
 (function () {
   // Show when someone (or this browser) is using a scanner. Polls a tiny JSON endpoint.

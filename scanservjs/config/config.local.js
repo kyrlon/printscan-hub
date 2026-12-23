@@ -12,12 +12,23 @@ const SHARED = process.env.HUB_SHARED_DIR || '/hub-shared';
 const stableKey = id => id.replace(/^([a-z0-9]+):[ew]\d+:/i, '$1:');
 let lastDetected = '';
 
+// Which scanners people may use. The hub's Admin page writes
+// {"approve": true, "shown": [keys]}: only scanners an admin turned on are offered,
+// so devices that merely appear on the network don't. Older files ({"hidden": [keys]})
+// are converted by the hub when it starts; until then they still apply.
+// Returns a test: isHidden(key).
 function readHidden() {
+  let data = {};
   try {
-    return new Set(JSON.parse(fs.readFileSync(`${SHARED}/scanners-hidden.json`, 'utf8')).hidden || []);
+    data = JSON.parse(fs.readFileSync(`${SHARED}/scanners-hidden.json`, 'utf8'));
   } catch (e) {
-    return new Set();
+    data = { approve: true, shown: [] };   // no file yet: nothing has been turned on
   }
+  if (data.approve) {
+    const shown = new Set(data.shown || []);
+    return { has: key => !shown.has(key) };
+  }
+  return new Set(data.hidden || []);
 }
 
 function writeDetected(devices, hidden) {

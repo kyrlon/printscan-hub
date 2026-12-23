@@ -312,6 +312,8 @@ def add_options():
         return jsonify(ok=False, message="The scanner service isn't reachable right now."), 502
     out = []
     for d in ctx.get("devices", []):
+        if not scanproxy.scanner_shown(d.get("id")):
+            continue                     # not turned on under Admin -> Scanners
         f = d.get("features", {})
         pipe = _pipeline_for(path, (d.get("settings", {}).get("pipeline") or {}).get("options") or [])
         if not pipe:
@@ -335,7 +337,8 @@ def add_pages():
         ctx = requests.get(scanproxy.SCANNER_URL + "/api/v1/context", timeout=60).json()
     except (requests.RequestException, ValueError):
         return jsonify(ok=False, message="The scanner service isn't reachable right now."), 502
-    dev = next((d for d in ctx.get("devices", []) if d.get("id") == request.form.get("device")), None)
+    dev = next((d for d in ctx.get("devices", []) if d.get("id") == request.form.get("device")
+                and scanproxy.scanner_shown(d.get("id"))), None)
     if not dev:
         return jsonify(ok=False, message="That scanner isn't available any more. Reload the page."), 400
     f = dev.get("features", {})
