@@ -27,6 +27,20 @@ def db():
 
 
 def init():
+    # Every gunicorn worker runs this at startup. On a brand-new database they race
+    # to switch it to WAL, which needs the file to themselves and doesn't wait for
+    # the other worker (the connect timeout doesn't apply), so retry for a bit.
+    for attempt in range(30):
+        try:
+            _init()
+            return
+        except sqlite3.OperationalError as e:
+            if "locked" not in str(e) or attempt == 29:
+                raise
+            time.sleep(0.5)
+
+
+def _init():
     with db() as c:
         c.execute("PRAGMA journal_mode=WAL")
         c.execute("""CREATE TABLE IF NOT EXISTS users (
