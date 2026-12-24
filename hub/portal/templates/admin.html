@@ -1,5 +1,6 @@
 {% extends "base.html" %}
-{% from "_status.html" import alerts, device_link %}
+{% from "_status.html" import device_link %}
+{% from "_printer_live.html" import status_cell with context %}
 {% block title %}Admin · {{ hub_name }}{% endblock %}
 {% block content %}
 {% if not env.usb_bus %}
@@ -44,16 +45,12 @@
       <td><strong>{{ p.name }}</strong>{% if p.default %} <span class="pill">default</span>{% endif %}<br>
           <span class="muted small">{{ p.info }}{% if p.location %} · {{ p.location }}{% endif %}</span></td>
       <td class="small"><code>{{ p.uri }}</code><br><span class="muted">{{ (p.device_model or p.model) }}</span></td>
-      <td>{% if p.disabled %}<span class="pill stopped" title="Not taking jobs, hidden from the Print page, not shared">disabled</span>
-          {% else %}<span class="pill {{ p.state }}">{{ p.state }}</span>{% endif %}
-          <br>{{ alerts(p) }}
-          {% if p.message and not p.alerts %}<br><span class="muted small">{{ p.message }}</span>{% endif %}</td>
+      <td data-live="{{ p.name }}">{{ status_cell(p) }}</td>
       <td><div class="actions" style="align-items:center">
         {{ device_link(p.web) }}
-        {% for action, label, cls in [('test','Test page','secondary'),('default','Make default','secondary'),('resume','Resume','secondary'),('disable','Disable','secondary'),('enable','Enable','secondary'),('delete','Delete','danger')] %}
+        {% for action, label, cls in [('test','Test page','secondary'),('default','Make default','secondary'),('disable','Disable','secondary'),('enable','Enable','secondary'),('delete','Delete','danger')] %}
           {% if not (action == 'default' and (p.default or p.disabled))
                 and not (action == 'test' and p.disabled)
-                and not (action == 'resume' and (p.disabled or p.state != 'stopped'))
                 and not (action == 'disable' and p.disabled)
                 and not (action == 'enable' and not p.disabled) %}
           <form class="inline" method="post" action="{{ url_for('admin_printer_action', name=p.name, action=action) }}"
@@ -67,6 +64,30 @@
     </tr>
     {% endfor %}
   </table></div>
+  <script>
+  (function () {
+    // Keep printer status up to date without a reload (the Scan page does the same).
+    var cells = document.querySelectorAll('[data-live]'), shown = {}, busy = false;
+    function poll() {
+      if (document.hidden || busy) return;
+      busy = true;
+      fetch({{ url_for('admin_printers_live')|tojson }}, {credentials: 'same-origin'})
+        .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+        .then(function (data) {
+          cells.forEach(function (el) {
+            var name = el.dataset.live, html = data.printers[name];
+            if (html === undefined || shown[name] === html) return;   // unchanged: leave it alone
+            shown[name] = html;
+            el.innerHTML = html;
+          });
+        })
+        .catch(function () {})                                        // try again next time
+        .finally(function () { busy = false; });
+    }
+    setInterval(poll, 3000);
+    document.addEventListener('visibilitychange', poll);
+  })();
+  </script>
   {% else %}<p>No printers yet. Add one below.</p>{% endif %}
 </div>
 
