@@ -1,0 +1,20 @@
+{# Printer status on the Admin page. Rendered with the page, then refreshed by
+   /admin/printers/live (elements marked data-live). #}
+{% from "_status.html" import alerts %}
+
+{% macro button(url, label, cls='secondary', ask='') -%}
+  <form class="inline" method="post" action="{{ url }}" {% if ask %}onsubmit="return confirm(this.dataset.ask)" data-ask="{{ ask }}"{% endif %}>
+    <input type="hidden" name="csrf" value="{{ csrf_token() }}">
+    <button class="sm {{ cls }}">{{ label }}</button></form>
+{%- endmacro %}
+
+{% macro status_cell(p) -%}
+  {% if p.disabled %}<span class="pill stopped" title="Not taking jobs, hidden from the Print page, not shared">disabled</span>
+  {% else %}<span class="pill {{ p.state }}">{{ p.state }}</span>{% endif %}
+  {% if p.state == 'waiting' and not p.alerts %}<br><span class="small">Is the printer on?</span>{% endif %}
+  <br>{{ alerts(p) }}
+  {% if p.message and not p.alerts and p.state != 'waiting' %}<br><span class="muted small">{{ p.message }}</span>{% endif %}
+  {% if not p.disabled and p.state == 'stopped' %}{{ button(url_for('admin_printer_action', name=p.name, action='resume'), 'Resume') }}{% endif %}
+  {% if p.jobs %}<div class="small" style="margin-top:4px">{{ p.jobs }} job{{ '' if p.jobs == 1 else 's' }} in the queue
+    {{ button(url_for('admin_printer_action', name=p.name, action='cancelall'), 'Cancel all', 'danger', 'Cancel everything waiting on ' ~ p.name ~ '?') }}</div>{% endif %}
+{%- endmacro %}

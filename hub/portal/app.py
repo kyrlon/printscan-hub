@@ -59,6 +59,8 @@ ACCEPTED = PRINTABLE | (OFFICE if HAS_OFFICE else set())
 JOB_STATES = {3: "pending", 4: "held", 5: "printing", 6: "stopped",
               7: "canceled", 8: "aborted", 9: "completed"}
 PRINTER_STATES = {3: "idle", 4: "printing", 5: "stopped"}
+WAITING_RE = re.compile(r"waiting for printer to become|unavailable at this time|not responding|"
+                        r"unable to locate printer|is offline", re.I)
 
 NAME_RE = re.compile(r"^[A-Za-z0-9_-]{1,127}$")
 PAGES_RE = re.compile(r"^\d+(-\d+)?(,\d+(-\d+)?)*$")
@@ -811,6 +813,9 @@ def list_printers(details=True, include_disabled=True):
     out = []
     for name, a in sorted(printers.items()):
         disabled = is_rejecting(a)
+        message = a.get("printer-state-message", "")
+        # CUPS says "printing" even while it's only waiting for a printer that's off.
+        waiting = a.get("printer-state") == 4 and WAITING_RE.search(message)
         if disabled and not include_disabled:
             continue
         status = printer_status(c, name, a.get("device-uri", "")) if details and not disabled else {}
@@ -821,8 +826,8 @@ def list_printers(details=True, include_disabled=True):
             "location": a.get("printer-location", ""),
             "model": a.get("printer-make-and-model", ""),
             "uri": a.get("device-uri", ""),
-            "state": PRINTER_STATES.get(a.get("printer-state"), "?"),
-            "message": a.get("printer-state-message", ""),
+            "state": "waiting" if waiting else PRINTER_STATES.get(a.get("printer-state"), "?"),
+            "message": message,
             "accepting": not disabled,
             "disabled": disabled,
             "shared": a.get("printer-is-shared", True),
@@ -1261,10 +1266,38 @@ def cancel_job(job_id):
 
 
 # ------------------------------------------------------------------ admin ---
+def admin_printers():
+    """Printers plus how many jobs each has waiting, for Admin → Printers."""
+    printers, queued = list_printers(), {}
+    try:
+        jobs = conn().getJobs(which_jobs="not-completed", requested_attributes=["job-id", "job-printer-uri"])
+    except (RuntimeError, cups.IPPError):
+        jobs = {}
+    for a in jobs.values():
+        name = a.get("job-printer-uri", "").rsplit("/", 1)[-1]
+        queued[name] = queued.get(name, 0) + 1
+    for p in printers:
+        p["jobs"] = queued.get(p["name"], 0)
+    return printers
+
+
+@app.get("/admin/printers/live")
+@require_admin
+def admin_printers_live():
+    """Polled by the Admin page, so printer status changes without a reload."""
+    try:
+        printers = admin_printers()
+    except (RuntimeError, cups.IPPError):
+        return {"printers": {}}, 503         # CUPS restarting: the page keeps what it shows
+    live = app.jinja_env.get_template("_printer_live.html").make_module(
+        {"csrf_token": csrf_token, "url_for": url_for})
+    return {"printers": {p["name"]: live.status_cell(p) for p in printers}}
+
+
 @app.get("/admin")
 @require_admin
 def admin():
-    printers = list_printers()
+    printers = admin_printers()
     devices = None
     if request.args.get("discover"):
         try:
@@ -1420,6 +1453,9 @@ def admin_printer_action(name, action):
         elif action == "test":
             job = c.printTestPage(name)
             flash(f"Test page sent to {name} (job {job}).", "ok")
+        elif action == "cancelall":
+            c.cancelAllJobs(name=name, purge_jobs=False)     # keep the job history
+            flash(f"Canceled everything waiting on {name}.", "ok")
         elif action == "resume":
             c.enablePrinter(name)
             c.acceptJobs(name)
