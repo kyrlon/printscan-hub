@@ -1048,7 +1048,7 @@ def print_page():
     except (RuntimeError, cups.IPPError) as e:
         printers, jobs, err = [], [], f"Cannot reach CUPS: {e}"
     return render_template("print.html", printers=printers, jobs=jobs, error=err,
-                           scanners=list_scanners(),
+                           scanners=list_scanners(), max_files=MAX_PRINT_FILES,
                            accepted=sorted(ACCEPTED), has_office=HAS_OFFICE)
 
 
@@ -1158,22 +1158,34 @@ def account_form_error(username, password, password2=None):
     return None
 
 
+MAX_PRINT_FILES = 20                        # files in one upload, each printed as its own job
+
+
 @app.post("/print")
 def print_file():
-    f = request.files.get("file")
+    """Print one or more uploaded files: one CUPS job per file, same settings for all."""
+    files = [f for f in request.files.getlist("file") if f and f.filename]
     printer = request.form.get("printer", "")
-    if not f or not f.filename:
+    if not files:
         flash("Choose a file to print.", "error")
+        return redirect(url_for("print_page"))
+    if len(files) > MAX_PRINT_FILES:
+        flash(f"Pick at most {MAX_PRINT_FILES} files at a time.", "error")
         return redirect(url_for("print_page"))
     if not NAME_RE.match(printer):
         flash("Choose a printer.", "error")
         return redirect(url_for("print_page"))
 
-    filename = secure_filename(f.filename) or "document"
-    ext = Path(filename).suffix.lower()
-    if ext not in ACCEPTED:
-        flash(f"{ext or 'This file type'} is not supported. Supported: {', '.join(sorted(ACCEPTED))}", "error")
-        return redirect(url_for("print_page"))
+    # Check every file first, so a wrong one doesn't leave half the batch printed.
+    named = []
+    for f in files:
+        filename = secure_filename(f.filename) or "document"
+        ext = Path(filename).suffix.lower()
+        if ext not in ACCEPTED:
+            flash(f"\u201c{f.filename}\u201d: {ext or 'this file type'} is not supported, so nothing was printed. "
+                  f"Supported: {', '.join(sorted(ACCEPTED))}", "error")
+            return redirect(url_for("print_page"))
+        named.append((f, filename, ext))
 
     options = {}
     try:
@@ -1200,6 +1212,27 @@ def print_file():
         options["orientation-requested"] = "4"
     user = re.sub(r"[^A-Za-z0-9 ._@-]", "", request.form.get("user", ""))[:64].strip() or "web"
 
+    # In the order picked, so the printouts come out in that order.
+    sent, failed = [], []
+    for f, filename, ext in named:
+        job, err = _print_upload(f, filename, ext, printer, options, user)
+        if err:
+            failed.append(f"\u201c{filename}\u201d: {err}")
+        else:
+            sent.append((filename, job))
+
+    if len(sent) == 1 and not failed:
+        flash(f"Sent \u201c{sent[0][0]}\u201d to {printer} (job {sent[0][1]}).", "ok")
+    elif sent:
+        flash(f"Sent {len(sent)} file{'s' if len(sent) != 1 else ''} to {printer}, one job each: "
+              + ", ".join(f"\u201c{n}\u201d (job {j})" for n, j in sent) + ".", "ok")
+    for msg in failed:
+        flash(msg, "error")
+    return redirect(url_for("print_page"))
+
+
+def _print_upload(f, filename, ext, printer, options, user):
+    """Save one uploaded file, convert it if needed and queue it. Returns (job id, error)."""
     with tempfile.TemporaryDirectory(prefix="print-") as tmp:
         tmp = Path(tmp)
         path = tmp / filename
@@ -1210,21 +1243,15 @@ def print_file():
             with _cups_user_lock:
                 cups.setUser(user)
                 try:
-                    job = conn().printFile(printer, str(path), filename, options)
+                    return conn().printFile(printer, str(path), filename, options), None
                 finally:
                     cups.setUser("root")
         except subprocess.TimeoutExpired:
-            flash("Converting the document took too long. Try saving it as PDF first.", "error")
-            return redirect(url_for("print_page"))
+            return None, "converting it took too long. Try saving it as PDF first."
         except (subprocess.CalledProcessError, RuntimeError) as e:
-            flash(f"Could not convert the document to PDF ({e}). Try saving it as PDF first.", "error")
-            return redirect(url_for("print_page"))
+            return None, f"couldn't convert it to PDF ({e}). Try saving it as PDF first."
         except cups.IPPError as e:
-            flash(f"Printer rejected the job: {e.args[-1] if e.args else e}", "error")
-            return redirect(url_for("print_page"))
-
-    flash(f"Sent \u201c{filename}\u201d to {printer} (job {job}).", "ok")
-    return redirect(url_for("print_page"))
+            return None, f"the printer rejected the job: {e.args[-1] if e.args else e}"
 
 
 @app.post("/printers/<name>/test")

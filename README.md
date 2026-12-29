@@ -22,7 +22,7 @@
 | What | Where | Who |
 |---|---|---|
 | **Home**: big Print / Scan buttons, toner levels and printer status | `http://<server>/` | anyone on the LAN |
-| **Upload & print** from any browser (PDF, images, text, Word/Excel/PowerPoint) | `http://<server>/print` | anyone on the LAN |
+| **Upload & print** from any browser (PDF, images, text, Word/Excel/PowerPoint); pick several files to print them as separate jobs | `http://<server>/print` | anyone on the LAN |
 | **Scan** to PDF/JPG in the browser, shared or private | `http://<server>/scan` | anyone on the LAN; optional accounts |
 | **Scan from the printer's button** into a shared folder | FTP / SMB, see below | the printer |
 | **Add as a network printer** without vendor drivers (IPP Everywhere / AirPrint / Mopria) | `http://<server>:631/printers/<queue>` | laptops/phones that are allowed to add printers |
